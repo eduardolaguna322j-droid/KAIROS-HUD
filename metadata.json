@@ -1,0 +1,6 @@
+{
+  "name": "KAIROS HUD",
+  "description": "Centro de comandos personal minimalista y adaptable a móvil con consola interactiva, temporizador de enfoque, notas instantáneas y ecualizador de audio en Canvas.",
+  "requestFramePermissions": ["microphone"],
+  "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
+}
