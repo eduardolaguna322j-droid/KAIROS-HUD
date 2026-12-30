@@ -99,6 +99,9 @@ export interface HudCommandContext {
   toggleAudio: () => void;
   nextTrack: () => void;
   clearHistory: () => void;
+  mockMode: boolean;
+  setMockMode: (enabled: boolean) => void;
+  resetMockData: () => void;
 }
 
 export interface CommandResult {

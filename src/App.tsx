@@ -1,4 +1,4 @@
-import { AudioLines, StickyNote, Terminal, Timer } from 'lucide-react';
+import { AudioLines, Database, RotateCcw, StickyNote, Terminal, Timer } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { AudioPlayer } from './components/AudioPlayer';
 import { CommandConsole } from './components/CommandConsole';
@@ -6,7 +6,14 @@ import { FocusTimer } from './components/FocusTimer';
 import { NotesPanel } from './components/NotesPanel';
 import { audioEngine } from './services/audioEngine';
 import { executeCommand } from './services/commandRegistry';
-import { hudStorage } from './services/storage';
+import {
+  MOCK_SESSIONS_TODAY,
+  createMockHistory,
+  createMockNotes,
+  loadMockModeFlag,
+  saveMockModeFlag,
+} from './services/mockData';
+import { DataSpace, createWelcomeHistory, hudStorage } from './services/storage';
 import { startVoiceCapture } from './services/voiceService';
 import {
   ACCENT_OPTIONS,
@@ -39,6 +46,24 @@ function formatHeaderDate(now: Date): string {
   return `${time} · ${date}`;
 }
 
+function loadSpaceState(space: DataSpace): {
+  notes: NoteItem[];
+  history: ConsoleEntry[];
+  sessionsToday: number;
+} {
+  if (space === 'mock') {
+    const notes = hudStorage.loadNotes('mock') ?? createMockNotes();
+    const history = hudStorage.loadHistory('mock') ?? createMockHistory();
+    const sessionsToday = hudStorage.loadSessionsToday('mock') ?? MOCK_SESSIONS_TODAY;
+    return { notes, history, sessionsToday };
+  }
+  return {
+    notes: hudStorage.loadNotes('local') ?? [],
+    history: hudStorage.loadHistory('local') ?? createWelcomeHistory(),
+    sessionsToday: hudStorage.loadSessionsToday('local') ?? 0,
+  };
+}
+
 const MOBILE_TABS: { id: MobileView; label: string; icon: typeof Terminal }[] = [
   { id: 'console', label: 'Consola', icon: Terminal },
   { id: 'focus', label: 'Enfoque', icon: Timer },
@@ -47,10 +72,15 @@ const MOBILE_TABS: { id: MobileView; label: string; icon: typeof Terminal }[] = 
 ];
 
 export default function App() {
+  const [mockMode, setMockModeState] = useState<boolean>(() => loadMockModeFlag());
+  const dataSpace: DataSpace = mockMode ? 'mock' : 'local';
+
+  const [initialData] = useState(() => loadSpaceState(loadMockModeFlag() ? 'mock' : 'local'));
+
   const [accent, setAccentState] = useState<AccentTheme>(() => hudStorage.loadAccent());
-  const [notes, setNotes] = useState<NoteItem[]>(() => hudStorage.loadNotes());
-  const [history, setHistory] = useState<ConsoleEntry[]>(() => hudStorage.loadHistory());
-  const [sessionsToday, setSessionsToday] = useState<number>(() => hudStorage.loadSessionsToday());
+  const [notes, setNotes] = useState<NoteItem[]>(initialData.notes);
+  const [history, setHistory] = useState<ConsoleEntry[]>(initialData.history);
+  const [sessionsToday, setSessionsToday] = useState<number>(initialData.sessionsToday);
 
   const [timerMode, setTimerModeState] = useState<TimerMode>('focus');
   const [timerTotalSec, setTimerTotalSec] = useState<number>(() => getPresetSeconds('focus'));
@@ -73,6 +103,7 @@ export default function App() {
 
   const consoleInputRef = useRef<HTMLInputElement | null>(null);
   const toastTimerRef = useRef<number | null>(null);
+  const skipNextPersistRef = useRef(false);
 
   const currentTrack: AudioTrack = AUDIO_TRACKS[trackIndex];
   const accentHex = useMemo(
@@ -94,22 +125,62 @@ export default function App() {
     hudStorage.saveAccent(accent);
   }, [accent]);
 
+  // Persist records under active namespace ('local' vs 'mock') without mixing them
   useEffect(() => {
-    hudStorage.saveNotes(notes);
-  }, [notes]);
+    if (skipNextPersistRef.current) return;
+    hudStorage.saveNotes(notes, dataSpace);
+  }, [notes, dataSpace]);
 
   useEffect(() => {
-    hudStorage.saveHistory(history);
-  }, [history]);
+    if (skipNextPersistRef.current) return;
+    hudStorage.saveHistory(history, dataSpace);
+  }, [history, dataSpace]);
 
   useEffect(() => {
-    hudStorage.saveSessionsToday(sessionsToday);
-  }, [sessionsToday]);
+    if (skipNextPersistRef.current) return;
+    hudStorage.saveSessionsToday(sessionsToday, dataSpace);
+  }, [sessionsToday, dataSpace]);
+
+  useEffect(() => {
+    if (skipNextPersistRef.current) {
+      skipNextPersistRef.current = false;
+    }
+  });
 
   useEffect(() => {
     hudStorage.saveVolume(volume);
     audioEngine.setVolume(volume);
   }, [volume]);
+
+  const setMockMode = useCallback(
+    (enabled: boolean) => {
+      const nextSpace: DataSpace = enabled ? 'mock' : 'local';
+      const loaded = loadSpaceState(nextSpace);
+      skipNextPersistRef.current = true;
+      saveMockModeFlag(enabled);
+      setMockModeState(enabled);
+      setNotes(loaded.notes);
+      setHistory(loaded.history);
+      setSessionsToday(loaded.sessionsToday);
+      showToast(enabled ? 'Modo demo activado (datos mock)' : 'Modo local restaurado');
+    },
+    [showToast]
+  );
+
+  const resetMockData = useCallback(() => {
+    const freshNotes = createMockNotes();
+    const freshHistory = createMockHistory();
+    saveMockModeFlag(true);
+    hudStorage.saveNotes(freshNotes, 'mock');
+    hudStorage.saveHistory(freshHistory, 'mock');
+    hudStorage.saveSessionsToday(MOCK_SESSIONS_TODAY, 'mock');
+    skipNextPersistRef.current = true;
+    setMockModeState(true);
+    setNotes(freshNotes);
+    setHistory(freshHistory);
+    setSessionsToday(MOCK_SESSIONS_TODAY);
+    showToast('Datos demo restaurados');
+  }, [showToast]);
 
   // Live header clock
   useEffect(() => {
@@ -203,12 +274,7 @@ export default function App() {
   }, []);
 
   const toggleTimerRun = useCallback(() => {
-    setTimerRemainingSec((curr) => {
-      if (curr <= 0) {
-        return timerTotalSec;
-      }
-      return curr;
-    });
+    setTimerRemainingSec((curr) => (curr <= 0 ? timerTotalSec : curr));
     setTimerRunning((prev) => !prev);
   }, [timerTotalSec]);
 
@@ -244,15 +310,12 @@ export default function App() {
     }
   }, [audioPlaying, currentTrack.id, volume]);
 
-  const switchTrackByIndex = useCallback(
-    (index: number) => {
-      const normalized = (index + AUDIO_TRACKS.length) % AUDIO_TRACKS.length;
-      const target = AUDIO_TRACKS[normalized];
-      setTrackIndex(normalized);
-      void audioEngine.switchTrack(target.id);
-    },
-    []
-  );
+  const switchTrackByIndex = useCallback((index: number) => {
+    const normalized = (index + AUDIO_TRACKS.length) % AUDIO_TRACKS.length;
+    const target = AUDIO_TRACKS[normalized];
+    setTrackIndex(normalized);
+    void audioEngine.switchTrack(target.id);
+  }, []);
 
   const clearHistory = useCallback(() => {
     setHistory([]);
@@ -283,6 +346,9 @@ export default function App() {
         toggleAudio,
         nextTrack: () => switchTrackByIndex(trackIndex + 1),
         clearHistory,
+        mockMode,
+        setMockMode,
+        resetMockData,
       };
 
       const result = executeCommand(raw, ctx);
@@ -318,6 +384,9 @@ export default function App() {
       switchTrackByIndex,
       trackIndex,
       clearHistory,
+      mockMode,
+      setMockMode,
+      resetMockData,
     ]
   );
 
@@ -499,6 +568,48 @@ export default function App() {
             />
           </div>
         </div>
+
+        {/* Quiet Data-Source Switcher (Real Local vs Isolated Mock Data) */}
+        <footer className="mt-5 flex flex-wrap items-center justify-between gap-3 border-t border-[var(--border-subtle)] pt-4 text-xs text-[var(--text-muted)]">
+          <div className="flex items-center gap-2 min-w-0">
+            <Database className="h-3.5 w-3.5 shrink-0 text-[var(--text-secondary)]" />
+            <span className="text-[var(--text-secondary)] font-medium">
+              {mockMode ? 'Modo demo (datos mock)' : 'Datos locales'}
+            </span>
+            <span aria-hidden="true">·</span>
+            <span className="truncate">
+              {mockMode
+                ? 'Espacio aislado de prueba; tus registros reales están intactos.'
+                : 'Almacenamiento real en el navegador sin datos ficticios.'}
+            </span>
+          </div>
+
+          <div className="flex items-center gap-2 shrink-0">
+            {mockMode && (
+              <button
+                type="button"
+                onClick={resetMockData}
+                className="hud-focus-ring whitespace-nowrap min-h-[34px] inline-flex items-center gap-1.5 rounded-lg border border-[var(--border-subtle)] bg-[#0D1014] px-3 text-xs font-medium text-[var(--text-secondary)] hover:text-[var(--text-primary)] hover:border-[var(--border-strong)] transition-colors"
+              >
+                <RotateCcw className="h-3.5 w-3.5" />
+                <span>Reiniciar demo</span>
+              </button>
+            )}
+            <button
+              type="button"
+              onClick={() => setMockMode(!mockMode)}
+              aria-pressed={mockMode}
+              className="hud-focus-ring whitespace-nowrap min-h-[34px] inline-flex items-center gap-1.5 rounded-lg border px-3 text-xs font-medium transition-colors"
+              style={{
+                backgroundColor: mockMode ? 'var(--accent-soft)' : '#0D1014',
+                borderColor: mockMode ? 'var(--accent-border)' : 'var(--border-subtle)',
+                color: mockMode ? 'var(--accent-text)' : 'var(--text-primary)',
+              }}
+            >
+              <span>{mockMode ? 'Volver a local' : 'Activar modo demo'}</span>
+            </button>
+          </div>
+        </footer>
       </main>
 
       {/* Subtle transient feedback toast */}

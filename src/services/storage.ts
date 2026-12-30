@@ -1,12 +1,15 @@
 import { AccentTheme, ConsoleEntry, NoteItem } from '../types/hud';
 
-const KEYS = {
+export type DataSpace = 'local' | 'mock';
+
+const GLOBAL_KEYS = {
   accent: 'kairos_hud_accent',
-  notes: 'kairos_hud_notes',
-  history: 'kairos_hud_history',
-  sessions: 'kairos_hud_sessions',
   audioVolume: 'kairos_hud_audio_volume',
 } as const;
+
+function scopedKey(base: 'notes' | 'history' | 'sessions', space: DataSpace): string {
+  return space === 'mock' ? `kairos_hud_mock_${base}` : `kairos_hud_${base}`;
+}
 
 interface SessionsRecord {
   dateKey: string;
@@ -39,89 +42,82 @@ function safeWrite<T>(key: string, value: T): void {
   }
 }
 
-export const INITIAL_NOTES: NoteItem[] = [
-  {
-    id: 'seed-1',
-    content: 'Revisar entregables del sprint y priorizar la vista móvil del WebView.',
-    createdAt: Date.now() - 1000 * 60 * 48,
-    pinned: true,
-  },
-  {
-    id: 'seed-2',
-    content: 'Conectar /estado con endpoint real cuando esté disponible la API personal.',
-    createdAt: Date.now() - 1000 * 60 * 14,
-    pinned: false,
-  },
-];
-
-export const INITIAL_HISTORY: ConsoleEntry[] = [
-  {
-    id: 'boot-1',
-    timestamp: Date.now(),
-    command: '/estado',
-    title: 'Sesión lista',
-    body: [
-      'Todos los módulos locales están activos: consola, notas, temporizador y audio en Canvas.',
-      'Escribe /ayuda para ver los comandos disponibles o pulsa Ctrl+K para enfocar la barra.',
-    ],
-    tone: 'info',
-    source: 'system',
-  },
-];
+export function createWelcomeHistory(): ConsoleEntry[] {
+  return [
+    {
+      id: 'boot-local-1',
+      timestamp: Date.now(),
+      command: '/estado',
+      title: 'Sesión local lista',
+      body: [
+        'Todos los módulos funcionan en almacenamiento local sin datos ficticios.',
+        'Usa /ayuda para ver los comandos o /demo activar para explorar datos simulados.',
+      ],
+      tone: 'info',
+      source: 'system',
+    },
+  ];
+}
 
 export const hudStorage = {
   loadAccent(): AccentTheme {
-    const stored = safeRead<string>(KEYS.accent, 'cyan');
+    const stored = safeRead<string>(GLOBAL_KEYS.accent, 'cyan');
     if (stored === 'cyan' || stored === 'amber' || stored === 'violet') {
       return stored;
     }
     return 'cyan';
   },
   saveAccent(accent: AccentTheme): void {
-    safeWrite(KEYS.accent, accent);
+    safeWrite(GLOBAL_KEYS.accent, accent);
   },
 
-  loadNotes(): NoteItem[] {
+  loadNotes(space: DataSpace = 'local'): NoteItem[] | null {
     try {
-      const raw = window.localStorage.getItem(KEYS.notes);
-      if (raw === null) return INITIAL_NOTES;
+      const raw = window.localStorage.getItem(scopedKey('notes', space));
+      if (raw === null) return null;
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed : INITIAL_NOTES;
+      return Array.isArray(parsed) ? parsed : null;
     } catch {
-      return INITIAL_NOTES;
+      return null;
     }
   },
-  saveNotes(notes: NoteItem[]): void {
-    safeWrite(KEYS.notes, notes);
+  saveNotes(notes: NoteItem[], space: DataSpace = 'local'): void {
+    safeWrite(scopedKey('notes', space), notes);
   },
 
-  loadHistory(): ConsoleEntry[] {
+  loadHistory(space: DataSpace = 'local'): ConsoleEntry[] | null {
     try {
-      const raw = window.localStorage.getItem(KEYS.history);
-      if (raw === null) return INITIAL_HISTORY;
+      const raw = window.localStorage.getItem(scopedKey('history', space));
+      if (raw === null) return null;
       const parsed = JSON.parse(raw);
-      return Array.isArray(parsed) ? parsed.slice(-50) : INITIAL_HISTORY;
+      return Array.isArray(parsed) ? parsed.slice(-50) : null;
     } catch {
-      return INITIAL_HISTORY;
+      return null;
     }
   },
-  saveHistory(history: ConsoleEntry[]): void {
-    safeWrite(KEYS.history, history.slice(-50));
+  saveHistory(history: ConsoleEntry[], space: DataSpace = 'local'): void {
+    safeWrite(scopedKey('history', space), history.slice(-50));
   },
 
-  loadSessionsToday(): number {
-    const rec = safeRead<SessionsRecord>(KEYS.sessions, { dateKey: getTodayKey(), count: 0 });
-    return rec.dateKey === getTodayKey() ? rec.count : 0;
+  loadSessionsToday(space: DataSpace = 'local'): number | null {
+    try {
+      const raw = window.localStorage.getItem(scopedKey('sessions', space));
+      if (raw === null) return null;
+      const rec = JSON.parse(raw) as SessionsRecord;
+      return rec.dateKey === getTodayKey() ? rec.count : 0;
+    } catch {
+      return null;
+    }
   },
-  saveSessionsToday(count: number): void {
-    safeWrite<SessionsRecord>(KEYS.sessions, { dateKey: getTodayKey(), count });
+  saveSessionsToday(count: number, space: DataSpace = 'local'): void {
+    safeWrite<SessionsRecord>(scopedKey('sessions', space), { dateKey: getTodayKey(), count });
   },
 
   loadVolume(): number {
-    const val = safeRead<number>(KEYS.audioVolume, 0.55);
+    const val = safeRead<number>(GLOBAL_KEYS.audioVolume, 0.55);
     return Number.isFinite(val) ? Math.min(1, Math.max(0, val)) : 0.55;
   },
   saveVolume(volume: number): void {
-    safeWrite(KEYS.audioVolume, Math.min(1, Math.max(0, volume)));
+    safeWrite(GLOBAL_KEYS.audioVolume, Math.min(1, Math.max(0, volume)));
   },
 };

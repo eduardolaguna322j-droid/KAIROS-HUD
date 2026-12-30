@@ -1,4 +1,5 @@
 import { ACCENT_OPTIONS, AccentTheme, CommandResult, HudCommand, HudCommandContext } from '../types/hud';
+import { getMockServiceSnapshot } from './mockData';
 
 function formatSeconds(sec: number): string {
   const safe = Math.max(0, sec);
@@ -42,6 +43,7 @@ export const HUD_COMMANDS: HudCommand[] = [
         '/tema <cian|ambar|violeta> — Cambia el acento cromático y lo guarda.',
         '/temporizador [iniciar|pausa|reiniciar|minutos] — Controla el enfoque.',
         '/audio [play|pausa|siguiente] — Controla el reproductor ambiental.',
+        '/demo [activar|desactivar|reiniciar] — Alterna datos mockeados aislados.',
         '/limpiar — Vacía el historial de la consola.',
         'Atajos: Ctrl+K enfoca la barra · Tab autocompleta · ↑↓ navega historial.',
       ],
@@ -61,14 +63,20 @@ export const HUD_COMMANDS: HudCommand[] = [
         ? `Reproduciendo: ${ctx.currentTrack.title}`
         : `Pausado: ${ctx.currentTrack.title}`;
       const pinnedCount = ctx.notes.filter((n) => n.pinned).length;
+      const lines = [
+        `Origen de datos: ${ctx.mockMode ? 'Modo demo (mockeado)' : 'Almacenamiento local'}`,
+        `Temporizador: ${timerLabel} · ${ctx.sessionsToday} ${ctx.sessionsToday === 1 ? 'sesión' : 'sesiones'} hoy`,
+        `Audio visual: ${audioLabel}`,
+        `Notas guardadas: ${ctx.notes.length} (${pinnedCount} fijadas)`,
+        `Acento cromático: ${accentLabel(ctx.accent)} (guardado en localStorage)`,
+      ];
+      if (ctx.mockMode) {
+        const snap = getMockServiceSnapshot();
+        lines.push(`Agenda demo: ${snap.nextEvent} · Tareas demo: ${snap.openTasks} · Clima demo: ${snap.ambientTempC} °C (${snap.city})`);
+      }
       return {
-        title: 'Estado actual',
-        body: [
-          `Temporizador: ${timerLabel} · ${ctx.sessionsToday} ${ctx.sessionsToday === 1 ? 'sesión' : 'sesiones'} hoy`,
-          `Audio visual: ${audioLabel}`,
-          `Notas guardadas: ${ctx.notes.length} (${pinnedCount} fijadas)`,
-          `Acento cromático: ${accentLabel(ctx.accent)} (guardado en localStorage)`,
-        ],
+        title: ctx.mockMode ? 'Estado actual (demo)' : 'Estado actual',
+        body: lines,
         tone: 'info',
       };
     },
@@ -235,6 +243,66 @@ export const HUD_COMMANDS: HudCommand[] = [
       return {
         title: 'Opción desconocida',
         body: ['Usa /audio play, /audio pausa o /audio siguiente.'],
+        tone: 'warning',
+      };
+    },
+  },
+  {
+    name: '/demo',
+    aliases: ['/mock'],
+    usage: '/demo [activar|desactivar|reiniciar]',
+    summary: 'Activa o desactiva datos mockeados sin tocar tus datos reales.',
+    suggestions: ['activar', 'desactivar', 'reiniciar'],
+    execute: (args, ctx) => {
+      const token = args
+        .trim()
+        .toLowerCase()
+        .normalize('NFD')
+        .replace(/[\u0300-\u036f]/g, '');
+
+      if (!token) {
+        ctx.setMockMode(!ctx.mockMode);
+        return {
+          title: ctx.mockMode ? 'Modo local restaurado' : 'Modo demo activado',
+          body: [
+            ctx.mockMode
+              ? 'Se volvieron a cargar tus datos locales.'
+              : 'Se cargaron notas e historial de ejemplo desde src/services/mockData.ts.',
+          ],
+          tone: 'info',
+          skipLog: true,
+        };
+      }
+      if (token === 'activar' || token === 'on' || token === 'si') {
+        ctx.setMockMode(true);
+        return {
+          title: 'Modo demo activado',
+          body: ['Datos simulados cargados en un espacio separado.'],
+          tone: 'success',
+          skipLog: true,
+        };
+      }
+      if (token === 'desactivar' || token === 'off' || token === 'no' || token === 'local') {
+        ctx.setMockMode(false);
+        return {
+          title: 'Modo local restaurado',
+          body: ['Volviste a tu espacio de datos locales.'],
+          tone: 'info',
+          skipLog: true,
+        };
+      }
+      if (token === 'reiniciar' || token === 'reset') {
+        ctx.resetMockData();
+        return {
+          title: 'Demo reiniciada',
+          body: ['Se restauró el conjunto inicial de datos simulados.'],
+          tone: 'success',
+          skipLog: true,
+        };
+      }
+      return {
+        title: 'Opción desconocida',
+        body: ['Usa /demo activar, /demo desactivar o /demo reiniciar.'],
         tone: 'warning',
       };
     },
